@@ -1,0 +1,156 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: |
+  Security Groups Stack - ALB, ECS, Lambda
+  Naming Convention: hq-<Workstream>-<AppName>-<Env>-sg-<Purpose>
+
+# ============================================================================
+# PARAMETERS
+# ============================================================================
+Parameters:
+  Workstream:
+    Type: String
+    Description: "Workstream identifier"
+
+  AppName:
+    Type: String
+    Description: "Application name"
+
+  Environment:
+    Type: String
+    AllowedValues: [dev, qa, uat, prod]
+    Description: "Environment name"
+
+  CostCenter:
+    Type: String
+    Description: "Cost center for billing"
+
+  Owner:
+    Type: String
+    Description: "Team owner"
+
+  VpcId:
+    Type: AWS::EC2::VPC::Id
+    Description: "VPC ID"
+
+# ============================================================================
+# RESOURCES
+# ============================================================================
+Resources:
+  # --------------------------------------------------------------------------
+  # ALB SECURITY GROUP
+  # --------------------------------------------------------------------------
+  AlbSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupName: !Sub "hq-${Workstream}-${AppName}-${Environment}-sg-alb"
+      GroupDescription: !Sub "Security group for ${AppName} ALB in ${Environment}"
+      VpcId: !Ref VpcId
+      SecurityGroupIngress:
+        - IpProtocol: tcp
+          FromPort: 80
+          ToPort: 80
+          CidrIp: 0.0.0.0/0
+          Description: "Allow HTTP from anywhere"
+        - IpProtocol: tcp
+          FromPort: 443
+          ToPort: 443
+          CidrIp: 0.0.0.0/0
+          Description: "Allow HTTPS from anywhere"
+      SecurityGroupEgress:
+        - IpProtocol: -1
+          CidrIp: 0.0.0.0/0
+          Description: "Allow all outbound traffic"
+      Tags:
+        - Key: Name
+          Value: !Sub "hq-${Workstream}-${AppName}-${Environment}-sg-alb"
+        - Key: Environment
+          Value: !Ref Environment
+        - Key: Workstream
+          Value: !Ref Workstream
+        - Key: AppName
+          Value: !Ref AppName
+        - Key: CostCenter
+          Value: !Ref CostCenter
+        - Key: Owner
+          Value: !Ref Owner
+
+  # --------------------------------------------------------------------------
+  # ECS SECURITY GROUP
+  # --------------------------------------------------------------------------
+  EcsSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupName: !Sub "hq-${Workstream}-${AppName}-${Environment}-sg-ecs"
+      GroupDescription: !Sub "Security group for ${AppName} ECS tasks in ${Environment}"
+      VpcId: !Ref VpcId
+      SecurityGroupEgress:
+        - IpProtocol: -1
+          CidrIp: 0.0.0.0/0
+          Description: "Allow all outbound traffic"
+      Tags:
+        - Key: Name
+          Value: !Sub "hq-${Workstream}-${AppName}-${Environment}-sg-ecs"
+        - Key: Environment
+          Value: !Ref Environment
+        - Key: Workstream
+          Value: !Ref Workstream
+        - Key: AppName
+          Value: !Ref AppName
+        - Key: CostCenter
+          Value: !Ref CostCenter
+        - Key: Owner
+          Value: !Ref Owner
+
+  # Allow ALB to ECS traffic
+  AlbToEcsIngress:
+    Type: AWS::EC2::SecurityGroupIngress
+    Properties:
+      GroupId: !Ref EcsSecurityGroup
+      IpProtocol: tcp
+      FromPort: 0
+      ToPort: 65535
+      SourceSecurityGroupId: !Ref AlbSecurityGroup
+      Description: "Allow all TCP from ALB"
+
+  # --------------------------------------------------------------------------
+  # LAMBDA SECURITY GROUP
+  # --------------------------------------------------------------------------
+  LambdaSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupName: !Sub "hq-${Workstream}-${AppName}-${Environment}-sg-lambda"
+      GroupDescription: !Sub "Security group for ${AppName} Lambda functions in ${Environment}"
+      VpcId: !Ref VpcId
+      SecurityGroupEgress:
+        - IpProtocol: -1
+          CidrIp: 0.0.0.0/0
+          Description: "Allow all outbound traffic"
+      Tags:
+        - Key: Name
+          Value: !Sub "hq-${Workstream}-${AppName}-${Environment}-sg-lambda"
+        - Key: Environment
+          Value: !Ref Environment
+        - Key: Workstream
+          Value: !Ref Workstream
+        - Key: AppName
+          Value: !Ref AppName
+        - Key: CostCenter
+          Value: !Ref CostCenter
+        - Key: Owner
+          Value: !Ref Owner
+
+# ============================================================================
+# OUTPUTS
+# ============================================================================
+Outputs:
+  AlbSecurityGroupId:
+    Description: "ALB Security Group ID"
+    Value: !Ref AlbSecurityGroup
+
+  EcsSecurityGroupId:
+    Description: "ECS Security Group ID"
+    Value: !Ref EcsSecurityGroup
+
+  LambdaSecurityGroupId:
+    Description: "Lambda Security Group ID"
+    Value: !Ref LambdaSecurityGroup

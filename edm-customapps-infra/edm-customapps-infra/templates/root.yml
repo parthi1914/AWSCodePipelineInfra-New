@@ -1,0 +1,239 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: |
+  Root Stack - EDMCustomApps Infrastructure
+  Project: EDMCustomApps
+  Version: 2.0.0
+
+Parameters:
+  Workstream:
+    Type: String
+    Default: "edm"
+  AppName:
+    Type: String
+    Default: "customapps"
+  Environment:
+    Type: String
+    Default: "dev"
+    AllowedValues: [dev, qa, uat, prod]
+  CostCenter:
+    Type: String
+    Default: "CC-12345"
+  Owner:
+    Type: String
+    Default: "edm-platform-team"
+  VpcCidr:
+    Type: String
+    Default: "10.10.0.0/16"
+  PublicSubnet1Cidr:
+    Type: String
+    Default: "10.10.10.0/24"
+  PublicSubnet2Cidr:
+    Type: String
+    Default: "10.10.20.0/24"
+  PrivateSubnet1Cidr:
+    Type: String
+    Default: "10.10.110.0/24"
+  PrivateSubnet2Cidr:
+    Type: String
+    Default: "10.10.120.0/24"
+  ContainerImage:
+    Type: String
+    Default: "public.ecr.aws/nginx/nginx:latest"
+  ContainerPort:
+    Type: Number
+    Default: 80
+  DesiredCount:
+    Type: Number
+    Default: 1
+  ArtifactoryUsername:
+    Type: String
+    Default: "223145047"
+    NoEcho: true
+  ArtifactoryPassword:
+    Type: String
+    Default: "CHANGE_ME_AFTER_DEPLOYMENT"
+    NoEcho: true
+  ArtifactoryUrl:
+    Type: String
+    Default: "geaerospace.jfrog.io/streamlit-docker-local-dev"
+  DockerHubUsername:
+    Type: String
+    Default: "abdullahmamunge"
+  DockerHubToken:
+    Type: String
+    Default: "CHANGE_ME_AFTER_DEPLOYMENT"
+    NoEcho: true
+  OIDCClientId:
+    Type: String
+    Default: "av-edm-streamlit-app-launcher-dev-2"
+  OIDCClientSecret:
+    Type: String
+    Default: "CHANGE_ME_AFTER_DEPLOYMENT"
+    NoEcho: true
+  LambdaCodeS3Key:
+    Type: String
+    Default: "lambda/hello.zip"
+
+Mappings:
+  EnvironmentConfig:
+    dev:
+      LogRetentionDays: 7
+      TaskCpu: "256"
+      TaskMemory: "512"
+      LambdaMemory: 256
+      LambdaTimeout: 10
+    qa:
+      LogRetentionDays: 14
+      TaskCpu: "256"
+      TaskMemory: "512"
+      LambdaMemory: 512
+      LambdaTimeout: 30
+    uat:
+      LogRetentionDays: 30
+      TaskCpu: "512"
+      TaskMemory: "1024"
+      LambdaMemory: 512
+      LambdaTimeout: 30
+    prod:
+      LogRetentionDays: 90
+      TaskCpu: "1024"
+      TaskMemory: "2048"
+      LambdaMemory: 1024
+      LambdaTimeout: 60
+
+Resources:
+  SecretsStack:
+    Type: AWS::CloudFormation::Stack
+    Properties:
+      TemplateURL: secrets/secrets-params.yml
+      Parameters:
+        Workstream: !Ref Workstream
+        AppName: !Ref AppName
+        Environment: !Ref Environment
+        CostCenter: !Ref CostCenter
+        Owner: !Ref Owner
+        ArtifactoryUsername: !Ref ArtifactoryUsername
+        ArtifactoryPassword: !Ref ArtifactoryPassword
+        ArtifactoryUrl: !Ref ArtifactoryUrl
+        DockerHubUsername: !Ref DockerHubUsername
+        DockerHubToken: !Ref DockerHubToken
+        OIDCClientId: !Ref OIDCClientId
+        OIDCClientSecret: !Ref OIDCClientSecret
+
+  NetworkStack:
+    Type: AWS::CloudFormation::Stack
+    Properties:
+      TemplateURL: network/vpc.yml
+      Parameters:
+        Workstream: !Ref Workstream
+        AppName: !Ref AppName
+        Environment: !Ref Environment
+        CostCenter: !Ref CostCenter
+        Owner: !Ref Owner
+        VpcCidr: !Ref VpcCidr
+        PublicSubnet1Cidr: !Ref PublicSubnet1Cidr
+        PublicSubnet2Cidr: !Ref PublicSubnet2Cidr
+        PrivateSubnet1Cidr: !Ref PrivateSubnet1Cidr
+        PrivateSubnet2Cidr: !Ref PrivateSubnet2Cidr
+
+  SecurityStack:
+    Type: AWS::CloudFormation::Stack
+    Properties:
+      TemplateURL: security/sg.yml
+      Parameters:
+        Workstream: !Ref Workstream
+        AppName: !Ref AppName
+        Environment: !Ref Environment
+        CostCenter: !Ref CostCenter
+        Owner: !Ref Owner
+        VpcId: !GetAtt NetworkStack.Outputs.VpcId
+
+  S3Stack:
+    Type: AWS::CloudFormation::Stack
+    Properties:
+      TemplateURL: s3/buckets.yml
+      Parameters:
+        Workstream: !Ref Workstream
+        AppName: !Ref AppName
+        Environment: !Ref Environment
+        CostCenter: !Ref CostCenter
+        Owner: !Ref Owner
+
+  AlbStack:
+    Type: AWS::CloudFormation::Stack
+    Properties:
+      TemplateURL: alb/alb.yml
+      Parameters:
+        Workstream: !Ref Workstream
+        AppName: !Ref AppName
+        Environment: !Ref Environment
+        CostCenter: !Ref CostCenter
+        Owner: !Ref Owner
+        VpcId: !GetAtt NetworkStack.Outputs.VpcId
+        PublicSubnetIds: !GetAtt NetworkStack.Outputs.PublicSubnetIds
+        AlbSecurityGroupId: !GetAtt SecurityStack.Outputs.AlbSecurityGroupId
+        ContainerPort: !Ref ContainerPort
+
+  LambdaStack:
+    Type: AWS::CloudFormation::Stack
+    Properties:
+      TemplateURL: lambda/functions.yml
+      Parameters:
+        Workstream: !Ref Workstream
+        AppName: !Ref AppName
+        Environment: !Ref Environment
+        CostCenter: !Ref CostCenter
+        Owner: !Ref Owner
+        LambdaCodeS3Bucket: !GetAtt S3Stack.Outputs.ArtifactsBucketName
+        LambdaCodeS3Key: !Ref LambdaCodeS3Key
+        LambdaMemory: !FindInMap [EnvironmentConfig, !Ref Environment, LambdaMemory]
+        LambdaTimeout: !FindInMap [EnvironmentConfig, !Ref Environment, LambdaTimeout]
+
+  EcsStack:
+    Type: AWS::CloudFormation::Stack
+    DependsOn: SecretsStack
+    Properties:
+      TemplateURL: ecs/cluster-service.yml
+      Parameters:
+        Workstream: !Ref Workstream
+        AppName: !Ref AppName
+        Environment: !Ref Environment
+        CostCenter: !Ref CostCenter
+        Owner: !Ref Owner
+        VpcId: !GetAtt NetworkStack.Outputs.VpcId
+        PrivateSubnetIds: !GetAtt NetworkStack.Outputs.PrivateSubnetIds
+        EcsSecurityGroupId: !GetAtt SecurityStack.Outputs.EcsSecurityGroupId
+        AlbListenerArn: !GetAtt AlbStack.Outputs.HttpListenerArn
+        TargetGroupArn: !GetAtt AlbStack.Outputs.TargetGroupArn
+        ContainerImage: !Ref ContainerImage
+        ContainerPort: !Ref ContainerPort
+        DesiredCount: !Ref DesiredCount
+        TaskCpu: !FindInMap [EnvironmentConfig, !Ref Environment, TaskCpu]
+        TaskMemory: !FindInMap [EnvironmentConfig, !Ref Environment, TaskMemory]
+        LogRetentionDays: !FindInMap [EnvironmentConfig, !Ref Environment, LogRetentionDays]
+        ArtifactorySecretArn: !GetAtt SecretsStack.Outputs.ArtifactorySecretArn
+
+Outputs:
+  VpcId:
+    Value: !GetAtt NetworkStack.Outputs.VpcId
+  AlbDnsName:
+    Value: !GetAtt AlbStack.Outputs.AlbDnsName
+  ApplicationEndpoint:
+    Value: !Sub "http://${AlbStack.Outputs.AlbDnsName}"
+  ArtifactsBucketName:
+    Value: !GetAtt S3Stack.Outputs.ArtifactsBucketName
+  ArtifactorySecretArn:
+    Description: "av-edm/cicd/streamlit-docker-artifactory"
+    Value: !GetAtt SecretsStack.Outputs.ArtifactorySecretArn
+  OIDCCredentialsSecretArn:
+    Description: "av-edm/cicd/streamlit-OIDC-credentials"
+    Value: !GetAtt SecretsStack.Outputs.OIDCCredentialsSecretArn
+  DockerHubTokenParameter:
+    Description: "/av-edm/cicd/dockerhub-token"
+    Value: !GetAtt SecretsStack.Outputs.DockerHubTokenParameterName
+  ArtifactoryUrlParameter:
+    Value: !GetAtt SecretsStack.Outputs.ArtifactoryUrlParameterName
+  EcsClusterName:
+    Value: !GetAtt EcsStack.Outputs.ClusterName
+  EcsServiceName:
+    Value: !GetAtt EcsStack.Outputs.ServiceName

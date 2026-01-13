@@ -1,0 +1,366 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: |
+  Network Stack - VPC, Subnets, IGW, NAT, Routes
+  Naming Convention: hq-<Workstream>-<AppName>-<Env>-<ResourceType>-<Purpose>
+
+# ============================================================================
+# PARAMETERS
+# ============================================================================
+Parameters:
+  Workstream:
+    Type: String
+    Description: "Workstream identifier"
+
+  AppName:
+    Type: String
+    Description: "Application name"
+
+  Environment:
+    Type: String
+    AllowedValues: [dev, qa, uat, prod]
+    Description: "Environment name"
+
+  CostCenter:
+    Type: String
+    Description: "Cost center for billing"
+
+  Owner:
+    Type: String
+    Description: "Team owner"
+
+  VpcCidr:
+    Type: String
+    Description: "VPC CIDR block"
+
+  PublicSubnet1Cidr:
+    Type: String
+    Description: "Public Subnet 1 CIDR"
+
+  PublicSubnet2Cidr:
+    Type: String
+    Description: "Public Subnet 2 CIDR"
+
+  PrivateSubnet1Cidr:
+    Type: String
+    Description: "Private Subnet 1 CIDR"
+
+  PrivateSubnet2Cidr:
+    Type: String
+    Description: "Private Subnet 2 CIDR"
+
+# ============================================================================
+# RESOURCES
+# ============================================================================
+Resources:
+  # --------------------------------------------------------------------------
+  # VPC
+  # --------------------------------------------------------------------------
+  Vpc:
+    Type: AWS::EC2::VPC
+    Properties:
+      CidrBlock: !Ref VpcCidr
+      EnableDnsHostnames: true
+      EnableDnsSupport: true
+      Tags:
+        - Key: Name
+          Value: !Sub "hq-${Workstream}-${AppName}-${Environment}-vpc"
+        - Key: Environment
+          Value: !Ref Environment
+        - Key: Workstream
+          Value: !Ref Workstream
+        - Key: AppName
+          Value: !Ref AppName
+        - Key: CostCenter
+          Value: !Ref CostCenter
+        - Key: Owner
+          Value: !Ref Owner
+
+  # --------------------------------------------------------------------------
+  # INTERNET GATEWAY
+  # --------------------------------------------------------------------------
+  InternetGateway:
+    Type: AWS::EC2::InternetGateway
+    Properties:
+      Tags:
+        - Key: Name
+          Value: !Sub "hq-${Workstream}-${AppName}-${Environment}-igw"
+        - Key: Environment
+          Value: !Ref Environment
+        - Key: Workstream
+          Value: !Ref Workstream
+        - Key: AppName
+          Value: !Ref AppName
+        - Key: CostCenter
+          Value: !Ref CostCenter
+        - Key: Owner
+          Value: !Ref Owner
+
+  VpcGatewayAttachment:
+    Type: AWS::EC2::VPCGatewayAttachment
+    Properties:
+      VpcId: !Ref Vpc
+      InternetGatewayId: !Ref InternetGateway
+
+  # --------------------------------------------------------------------------
+  # PUBLIC SUBNETS
+  # --------------------------------------------------------------------------
+  PublicSubnet1:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref Vpc
+      CidrBlock: !Ref PublicSubnet1Cidr
+      MapPublicIpOnLaunch: true
+      AvailabilityZone: !Select [0, !GetAZs '']
+      Tags:
+        - Key: Name
+          Value: !Sub "hq-${Workstream}-${AppName}-${Environment}-subnet-public-a"
+        - Key: Environment
+          Value: !Ref Environment
+        - Key: Workstream
+          Value: !Ref Workstream
+        - Key: AppName
+          Value: !Ref AppName
+        - Key: CostCenter
+          Value: !Ref CostCenter
+        - Key: Owner
+          Value: !Ref Owner
+        - Key: Tier
+          Value: public
+
+  PublicSubnet2:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref Vpc
+      CidrBlock: !Ref PublicSubnet2Cidr
+      MapPublicIpOnLaunch: true
+      AvailabilityZone: !Select [1, !GetAZs '']
+      Tags:
+        - Key: Name
+          Value: !Sub "hq-${Workstream}-${AppName}-${Environment}-subnet-public-b"
+        - Key: Environment
+          Value: !Ref Environment
+        - Key: Workstream
+          Value: !Ref Workstream
+        - Key: AppName
+          Value: !Ref AppName
+        - Key: CostCenter
+          Value: !Ref CostCenter
+        - Key: Owner
+          Value: !Ref Owner
+        - Key: Tier
+          Value: public
+
+  # --------------------------------------------------------------------------
+  # PRIVATE SUBNETS
+  # --------------------------------------------------------------------------
+  PrivateSubnet1:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref Vpc
+      CidrBlock: !Ref PrivateSubnet1Cidr
+      MapPublicIpOnLaunch: false
+      AvailabilityZone: !Select [0, !GetAZs '']
+      Tags:
+        - Key: Name
+          Value: !Sub "hq-${Workstream}-${AppName}-${Environment}-subnet-private-a"
+        - Key: Environment
+          Value: !Ref Environment
+        - Key: Workstream
+          Value: !Ref Workstream
+        - Key: AppName
+          Value: !Ref AppName
+        - Key: CostCenter
+          Value: !Ref CostCenter
+        - Key: Owner
+          Value: !Ref Owner
+        - Key: Tier
+          Value: private
+
+  PrivateSubnet2:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref Vpc
+      CidrBlock: !Ref PrivateSubnet2Cidr
+      MapPublicIpOnLaunch: false
+      AvailabilityZone: !Select [1, !GetAZs '']
+      Tags:
+        - Key: Name
+          Value: !Sub "hq-${Workstream}-${AppName}-${Environment}-subnet-private-b"
+        - Key: Environment
+          Value: !Ref Environment
+        - Key: Workstream
+          Value: !Ref Workstream
+        - Key: AppName
+          Value: !Ref AppName
+        - Key: CostCenter
+          Value: !Ref CostCenter
+        - Key: Owner
+          Value: !Ref Owner
+        - Key: Tier
+          Value: private
+
+  # --------------------------------------------------------------------------
+  # PUBLIC ROUTE TABLE
+  # --------------------------------------------------------------------------
+  PublicRouteTable:
+    Type: AWS::EC2::RouteTable
+    Properties:
+      VpcId: !Ref Vpc
+      Tags:
+        - Key: Name
+          Value: !Sub "hq-${Workstream}-${AppName}-${Environment}-rt-public"
+        - Key: Environment
+          Value: !Ref Environment
+        - Key: Workstream
+          Value: !Ref Workstream
+        - Key: AppName
+          Value: !Ref AppName
+        - Key: CostCenter
+          Value: !Ref CostCenter
+        - Key: Owner
+          Value: !Ref Owner
+
+  PublicDefaultRoute:
+    Type: AWS::EC2::Route
+    DependsOn: VpcGatewayAttachment
+    Properties:
+      RouteTableId: !Ref PublicRouteTable
+      DestinationCidrBlock: 0.0.0.0/0
+      GatewayId: !Ref InternetGateway
+
+  PublicSubnet1RouteTableAssociation:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties:
+      SubnetId: !Ref PublicSubnet1
+      RouteTableId: !Ref PublicRouteTable
+
+  PublicSubnet2RouteTableAssociation:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties:
+      SubnetId: !Ref PublicSubnet2
+      RouteTableId: !Ref PublicRouteTable
+
+  # --------------------------------------------------------------------------
+  # NAT GATEWAY
+  # --------------------------------------------------------------------------
+  NatEip:
+    Type: AWS::EC2::EIP
+    DependsOn: VpcGatewayAttachment
+    Properties:
+      Domain: vpc
+      Tags:
+        - Key: Name
+          Value: !Sub "hq-${Workstream}-${AppName}-${Environment}-eip-nat"
+        - Key: Environment
+          Value: !Ref Environment
+        - Key: Workstream
+          Value: !Ref Workstream
+        - Key: AppName
+          Value: !Ref AppName
+        - Key: CostCenter
+          Value: !Ref CostCenter
+        - Key: Owner
+          Value: !Ref Owner
+
+  NatGateway:
+    Type: AWS::EC2::NatGateway
+    Properties:
+      AllocationId: !GetAtt NatEip.AllocationId
+      SubnetId: !Ref PublicSubnet1
+      Tags:
+        - Key: Name
+          Value: !Sub "hq-${Workstream}-${AppName}-${Environment}-nat"
+        - Key: Environment
+          Value: !Ref Environment
+        - Key: Workstream
+          Value: !Ref Workstream
+        - Key: AppName
+          Value: !Ref AppName
+        - Key: CostCenter
+          Value: !Ref CostCenter
+        - Key: Owner
+          Value: !Ref Owner
+
+  # --------------------------------------------------------------------------
+  # PRIVATE ROUTE TABLE
+  # --------------------------------------------------------------------------
+  PrivateRouteTable:
+    Type: AWS::EC2::RouteTable
+    Properties:
+      VpcId: !Ref Vpc
+      Tags:
+        - Key: Name
+          Value: !Sub "hq-${Workstream}-${AppName}-${Environment}-rt-private"
+        - Key: Environment
+          Value: !Ref Environment
+        - Key: Workstream
+          Value: !Ref Workstream
+        - Key: AppName
+          Value: !Ref AppName
+        - Key: CostCenter
+          Value: !Ref CostCenter
+        - Key: Owner
+          Value: !Ref Owner
+
+  PrivateDefaultRoute:
+    Type: AWS::EC2::Route
+    Properties:
+      RouteTableId: !Ref PrivateRouteTable
+      DestinationCidrBlock: 0.0.0.0/0
+      NatGatewayId: !Ref NatGateway
+
+  PrivateSubnet1RouteTableAssociation:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties:
+      SubnetId: !Ref PrivateSubnet1
+      RouteTableId: !Ref PrivateRouteTable
+
+  PrivateSubnet2RouteTableAssociation:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties:
+      SubnetId: !Ref PrivateSubnet2
+      RouteTableId: !Ref PrivateRouteTable
+
+# ============================================================================
+# OUTPUTS
+# ============================================================================
+Outputs:
+  VpcId:
+    Description: "VPC ID"
+    Value: !Ref Vpc
+
+  VpcCidr:
+    Description: "VPC CIDR Block"
+    Value: !GetAtt Vpc.CidrBlock
+
+  PublicSubnetIds:
+    Description: "Comma-separated list of public subnet IDs"
+    Value: !Join [",", [!Ref PublicSubnet1, !Ref PublicSubnet2]]
+
+  PrivateSubnetIds:
+    Description: "Comma-separated list of private subnet IDs"
+    Value: !Join [",", [!Ref PrivateSubnet1, !Ref PrivateSubnet2]]
+
+  PublicSubnet1Id:
+    Description: "Public Subnet 1 ID"
+    Value: !Ref PublicSubnet1
+
+  PublicSubnet2Id:
+    Description: "Public Subnet 2 ID"
+    Value: !Ref PublicSubnet2
+
+  PrivateSubnet1Id:
+    Description: "Private Subnet 1 ID"
+    Value: !Ref PrivateSubnet1
+
+  PrivateSubnet2Id:
+    Description: "Private Subnet 2 ID"
+    Value: !Ref PrivateSubnet2
+
+  NatGatewayId:
+    Description: "NAT Gateway ID"
+    Value: !Ref NatGateway
+
+  InternetGatewayId:
+    Description: "Internet Gateway ID"
+    Value: !Ref InternetGateway

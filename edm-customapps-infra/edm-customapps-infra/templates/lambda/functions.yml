@@ -1,0 +1,186 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: |
+  Lambda Stack - Lambda Functions and IAM Roles
+  Naming Convention: hq-<Workstream>-<AppName>-<Env>-lambda-<Purpose>
+
+# ============================================================================
+# PARAMETERS
+# ============================================================================
+Parameters:
+  Workstream:
+    Type: String
+    Description: "Workstream identifier"
+
+  AppName:
+    Type: String
+    Description: "Application name"
+
+  Environment:
+    Type: String
+    AllowedValues: [dev, qa, uat, prod]
+    Description: "Environment name"
+
+  CostCenter:
+    Type: String
+    Description: "Cost center for billing"
+
+  Owner:
+    Type: String
+    Description: "Team owner"
+
+  LambdaCodeS3Bucket:
+    Type: String
+    Description: "S3 bucket containing Lambda code"
+
+  LambdaCodeS3Key:
+    Type: String
+    Description: "S3 key for Lambda deployment package"
+
+  LambdaMemory:
+    Type: Number
+    Default: 256
+    MinValue: 128
+    MaxValue: 10240
+    Description: "Lambda memory in MB"
+
+  LambdaTimeout:
+    Type: Number
+    Default: 30
+    MinValue: 1
+    MaxValue: 900
+    Description: "Lambda timeout in seconds"
+
+# ============================================================================
+# CONDITIONS
+# ============================================================================
+Conditions:
+  IsProd: !Equals [!Ref Environment, "prod"]
+
+# ============================================================================
+# RESOURCES
+# ============================================================================
+Resources:
+  # --------------------------------------------------------------------------
+  # LAMBDA EXECUTION ROLE
+  # --------------------------------------------------------------------------
+  LambdaExecutionRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub "hq-${Workstream}-${AppName}-${Environment}-role-lambda"
+      Description: !Sub "Lambda execution role for ${AppName} in ${Environment}"
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole
+      Policies:
+        - PolicyName: !Sub "hq-${Workstream}-${AppName}-${Environment}-policy-lambda"
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Sid: S3ReadAccess
+                Effect: Allow
+                Action:
+                  - s3:GetObject
+                  - s3:ListBucket
+                Resource:
+                  - !Sub "arn:aws:s3:::${LambdaCodeS3Bucket}"
+                  - !Sub "arn:aws:s3:::${LambdaCodeS3Bucket}/*"
+      Tags:
+        - Key: Name
+          Value: !Sub "hq-${Workstream}-${AppName}-${Environment}-role-lambda"
+        - Key: Environment
+          Value: !Ref Environment
+        - Key: Workstream
+          Value: !Ref Workstream
+        - Key: AppName
+          Value: !Ref AppName
+        - Key: CostCenter
+          Value: !Ref CostCenter
+        - Key: Owner
+          Value: !Ref Owner
+
+  # --------------------------------------------------------------------------
+  # CLOUDWATCH LOG GROUP
+  # --------------------------------------------------------------------------
+  LambdaLogGroup:
+    Type: AWS::Logs::LogGroup
+    DeletionPolicy: !If [IsProd, Retain, Delete]
+    UpdateReplacePolicy: !If [IsProd, Retain, Delete]
+    Properties:
+      LogGroupName: !Sub "/aws/lambda/hq-${Workstream}-${AppName}-${Environment}-lambda-hello"
+      RetentionInDays: !If [IsProd, 90, 14]
+      Tags:
+        - Key: Name
+          Value: !Sub "hq-${Workstream}-${AppName}-${Environment}-logs-lambda"
+        - Key: Environment
+          Value: !Ref Environment
+        - Key: Workstream
+          Value: !Ref Workstream
+        - Key: AppName
+          Value: !Ref AppName
+        - Key: CostCenter
+          Value: !Ref CostCenter
+        - Key: Owner
+          Value: !Ref Owner
+
+  # --------------------------------------------------------------------------
+  # LAMBDA FUNCTION
+  # --------------------------------------------------------------------------
+  HelloFunction:
+    Type: AWS::Lambda::Function
+    DependsOn: LambdaLogGroup
+    Properties:
+      FunctionName: !Sub "hq-${Workstream}-${AppName}-${Environment}-lambda-hello"
+      Description: !Sub "Hello Lambda function for ${AppName} in ${Environment}"
+      Runtime: python3.12
+      Handler: app.handler
+      Role: !GetAtt LambdaExecutionRole.Arn
+      MemorySize: !Ref LambdaMemory
+      Timeout: !Ref LambdaTimeout
+      Code:
+        S3Bucket: !Ref LambdaCodeS3Bucket
+        S3Key: !Ref LambdaCodeS3Key
+      Environment:
+        Variables:
+          ENVIRONMENT: !Ref Environment
+          WORKSTREAM: !Ref Workstream
+          APP_NAME: !Ref AppName
+          LOG_LEVEL: !If [IsProd, "INFO", "DEBUG"]
+      Tags:
+        - Key: Name
+          Value: !Sub "hq-${Workstream}-${AppName}-${Environment}-lambda-hello"
+        - Key: Environment
+          Value: !Ref Environment
+        - Key: Workstream
+          Value: !Ref Workstream
+        - Key: AppName
+          Value: !Ref AppName
+        - Key: CostCenter
+          Value: !Ref CostCenter
+        - Key: Owner
+          Value: !Ref Owner
+
+# ============================================================================
+# OUTPUTS
+# ============================================================================
+Outputs:
+  HelloFunctionArn:
+    Description: "Hello Lambda Function ARN"
+    Value: !GetAtt HelloFunction.Arn
+
+  HelloFunctionName:
+    Description: "Hello Lambda Function Name"
+    Value: !Ref HelloFunction
+
+  LambdaExecutionRoleArn:
+    Description: "Lambda Execution Role ARN"
+    Value: !GetAtt LambdaExecutionRole.Arn
+
+  LambdaLogGroupName:
+    Description: "Lambda Log Group Name"
+    Value: !Ref LambdaLogGroup

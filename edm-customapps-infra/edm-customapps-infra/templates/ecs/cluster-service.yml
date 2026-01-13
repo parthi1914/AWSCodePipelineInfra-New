@@ -1,0 +1,406 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: |
+  ECS Stack - Fargate Cluster, Service, Task Definition
+  Includes Secrets Manager integration for Artifactory credentials
+  Naming Convention: hq-<Workstream>-<AppName>-<Env>-ecs-<Purpose>
+
+# ============================================================================
+# PARAMETERS
+# ============================================================================
+Parameters:
+  Workstream:
+    Type: String
+    Description: "Workstream identifier"
+
+  AppName:
+    Type: String
+    Description: "Application name"
+
+  Environment:
+    Type: String
+    AllowedValues: [dev, qa, uat, prod]
+    Description: "Environment name"
+
+  CostCenter:
+    Type: String
+    Description: "Cost center for billing"
+
+  Owner:
+    Type: String
+    Description: "Team owner"
+
+  VpcId:
+    Type: AWS::EC2::VPC::Id
+    Description: "VPC ID"
+
+  PrivateSubnetIds:
+    Type: String
+    Description: "Comma-separated private subnet IDs"
+
+  EcsSecurityGroupId:
+    Type: AWS::EC2::SecurityGroup::Id
+    Description: "ECS Security Group ID"
+
+  AlbListenerArn:
+    Type: String
+    Description: "ALB Listener ARN"
+
+  TargetGroupArn:
+    Type: String
+    Description: "Target Group ARN"
+
+  ContainerImage:
+    Type: String
+    Default: "public.ecr.aws/nginx/nginx:latest"
+    Description: "Container image"
+
+  ContainerPort:
+    Type: Number
+    Default: 80
+    Description: "Container port"
+
+  DesiredCount:
+    Type: Number
+    Default: 1
+    Description: "Desired task count"
+
+  TaskCpu:
+    Type: String
+    Default: "256"
+    Description: "Task CPU units"
+
+  TaskMemory:
+    Type: String
+    Default: "512"
+    Description: "Task memory (MB)"
+
+  LogRetentionDays:
+    Type: Number
+    Default: 14
+    Description: "Log retention in days"
+
+  ArtifactorySecretArn:
+    Type: String
+    Description: "ARN of Artifactory credentials secret"
+
+# ============================================================================
+# CONDITIONS
+# ============================================================================
+Conditions:
+  IsProd: !Equals [!Ref Environment, "prod"]
+
+# ============================================================================
+# RESOURCES
+# ============================================================================
+Resources:
+  # --------------------------------------------------------------------------
+  # ECS CLUSTER
+  # --------------------------------------------------------------------------
+  EcsCluster:
+    Type: AWS::ECS::Cluster
+    Properties:
+      ClusterName: !Sub "hq-${Workstream}-${AppName}-${Environment}-ecs-cluster"
+      ClusterSettings:
+        - Name: containerInsights
+          Value: !If [IsProd, "enabled", "disabled"]
+      Tags:
+        - Key: Name
+          Value: !Sub "hq-${Workstream}-${AppName}-${Environment}-ecs-cluster"
+        - Key: Environment
+          Value: !Ref Environment
+        - Key: Workstream
+          Value: !Ref Workstream
+        - Key: AppName
+          Value: !Ref AppName
+        - Key: CostCenter
+          Value: !Ref CostCenter
+        - Key: Owner
+          Value: !Ref Owner
+
+  # --------------------------------------------------------------------------
+  # TASK EXECUTION ROLE (with Secrets Manager access)
+  # --------------------------------------------------------------------------
+  TaskExecutionRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub "hq-${Workstream}-${AppName}-${Environment}-role-ecs-exec"
+      Description: !Sub "ECS Task Execution Role for ${AppName} in ${Environment}"
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: ecs-tasks.amazonaws.com
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/service-role/AmazonECSTaskExecutionRolePolicy
+      Policies:
+        - PolicyName: !Sub "hq-${Workstream}-${AppName}-${Environment}-policy-secrets"
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              # Access to Secrets Manager
+              - Sid: SecretsManagerAccess
+                Effect: Allow
+                Action:
+                  - secretsmanager:GetSecretValue
+                Resource:
+                  - !Ref ArtifactorySecretArn
+                  - !Sub "arn:aws:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:av-edm/cicd/*"
+              # Access to Parameter Store
+              - Sid: ParameterStoreAccess
+                Effect: Allow
+                Action:
+                  - ssm:GetParameters
+                  - ssm:GetParameter
+                Resource:
+                  - !Sub "arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/av-edm/cicd/*"
+              # KMS decryption for encrypted secrets
+              - Sid: KMSDecrypt
+                Effect: Allow
+                Action:
+                  - kms:Decrypt
+                Resource:
+                  - !Sub "arn:aws:kms:${AWS::Region}:${AWS::AccountId}:key/*"
+                Condition:
+                  StringEquals:
+                    kms:ViaService: !Sub "secretsmanager.${AWS::Region}.amazonaws.com"
+      Tags:
+        - Key: Name
+          Value: !Sub "hq-${Workstream}-${AppName}-${Environment}-role-ecs-exec"
+        - Key: Environment
+          Value: !Ref Environment
+        - Key: Workstream
+          Value: !Ref Workstream
+        - Key: AppName
+          Value: !Ref AppName
+        - Key: CostCenter
+          Value: !Ref CostCenter
+        - Key: Owner
+          Value: !Ref Owner
+
+  # --------------------------------------------------------------------------
+  # TASK ROLE
+  # --------------------------------------------------------------------------
+  TaskRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub "hq-${Workstream}-${AppName}-${Environment}-role-ecs-task"
+      Description: !Sub "ECS Task Role for ${AppName} in ${Environment}"
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: ecs-tasks.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: !Sub "hq-${Workstream}-${AppName}-${Environment}-policy-ecs-task"
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Sid: CloudWatchLogs
+                Effect: Allow
+                Action:
+                  - logs:CreateLogStream
+                  - logs:PutLogEvents
+                Resource: !Sub "arn:aws:logs:${AWS::Region}:${AWS::AccountId}:log-group:/ecs/hq-${Workstream}-${AppName}-${Environment}/*"
+              # Allow task to read secrets at runtime if needed
+              - Sid: SecretsManagerRead
+                Effect: Allow
+                Action:
+                  - secretsmanager:GetSecretValue
+                Resource:
+                  - !Sub "arn:aws:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:av-edm/cicd/*"
+              # Allow task to read parameters at runtime
+              - Sid: ParameterStoreRead
+                Effect: Allow
+                Action:
+                  - ssm:GetParameters
+                  - ssm:GetParameter
+                Resource:
+                  - !Sub "arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/av-edm/cicd/*"
+      Tags:
+        - Key: Name
+          Value: !Sub "hq-${Workstream}-${AppName}-${Environment}-role-ecs-task"
+        - Key: Environment
+          Value: !Ref Environment
+        - Key: Workstream
+          Value: !Ref Workstream
+        - Key: AppName
+          Value: !Ref AppName
+        - Key: CostCenter
+          Value: !Ref CostCenter
+        - Key: Owner
+          Value: !Ref Owner
+
+  # --------------------------------------------------------------------------
+  # LOG GROUP
+  # --------------------------------------------------------------------------
+  EcsLogGroup:
+    Type: AWS::Logs::LogGroup
+    DeletionPolicy: !If [IsProd, Retain, Delete]
+    UpdateReplacePolicy: !If [IsProd, Retain, Delete]
+    Properties:
+      LogGroupName: !Sub "/ecs/hq-${Workstream}-${AppName}-${Environment}"
+      RetentionInDays: !Ref LogRetentionDays
+      Tags:
+        - Key: Name
+          Value: !Sub "hq-${Workstream}-${AppName}-${Environment}-logs-ecs"
+        - Key: Environment
+          Value: !Ref Environment
+        - Key: Workstream
+          Value: !Ref Workstream
+        - Key: AppName
+          Value: !Ref AppName
+        - Key: CostCenter
+          Value: !Ref CostCenter
+        - Key: Owner
+          Value: !Ref Owner
+
+  # --------------------------------------------------------------------------
+  # TASK DEFINITION (with Secrets from Secrets Manager)
+  # --------------------------------------------------------------------------
+  TaskDefinition:
+    Type: AWS::ECS::TaskDefinition
+    Properties:
+      Family: !Sub "hq-${Workstream}-${AppName}-${Environment}-task"
+      Cpu: !Ref TaskCpu
+      Memory: !Ref TaskMemory
+      NetworkMode: awsvpc
+      RequiresCompatibilities:
+        - FARGATE
+      ExecutionRoleArn: !GetAtt TaskExecutionRole.Arn
+      TaskRoleArn: !GetAtt TaskRole.Arn
+      ContainerDefinitions:
+        - Name: app
+          Image: !Ref ContainerImage
+          Essential: true
+          PortMappings:
+            - ContainerPort: !Ref ContainerPort
+              Protocol: tcp
+          LogConfiguration:
+            LogDriver: awslogs
+            Options:
+              awslogs-group: !Ref EcsLogGroup
+              awslogs-region: !Ref AWS::Region
+              awslogs-stream-prefix: app
+          Environment:
+            - Name: ENVIRONMENT
+              Value: !Ref Environment
+            - Name: WORKSTREAM
+              Value: !Ref Workstream
+            - Name: APP_NAME
+              Value: !Ref AppName
+          # Secrets from AWS Secrets Manager
+          Secrets:
+            - Name: ARTIFACTORY_USERNAME
+              ValueFrom: !Sub "${ArtifactorySecretArn}:username::"
+            - Name: ARTIFACTORY_PASSWORD
+              ValueFrom: !Sub "${ArtifactorySecretArn}:password::"
+      Tags:
+        - Key: Name
+          Value: !Sub "hq-${Workstream}-${AppName}-${Environment}-task"
+        - Key: Environment
+          Value: !Ref Environment
+        - Key: Workstream
+          Value: !Ref Workstream
+        - Key: AppName
+          Value: !Ref AppName
+        - Key: CostCenter
+          Value: !Ref CostCenter
+        - Key: Owner
+          Value: !Ref Owner
+
+  # --------------------------------------------------------------------------
+  # LISTENER RULE
+  # --------------------------------------------------------------------------
+  ListenerRule:
+    Type: AWS::ElasticLoadBalancingV2::ListenerRule
+    Properties:
+      ListenerArn: !Ref AlbListenerArn
+      Priority: 10
+      Conditions:
+        - Field: path-pattern
+          Values:
+            - "/*"
+      Actions:
+        - Type: forward
+          TargetGroupArn: !Ref TargetGroupArn
+
+  # --------------------------------------------------------------------------
+  # ECS SERVICE
+  # --------------------------------------------------------------------------
+  EcsService:
+    Type: AWS::ECS::Service
+    DependsOn: ListenerRule
+    Properties:
+      ServiceName: !Sub "hq-${Workstream}-${AppName}-${Environment}-ecs-svc"
+      Cluster: !Ref EcsCluster
+      LaunchType: FARGATE
+      DesiredCount: !Ref DesiredCount
+      TaskDefinition: !Ref TaskDefinition
+      NetworkConfiguration:
+        AwsvpcConfiguration:
+          AssignPublicIp: DISABLED
+          SecurityGroups:
+            - !Ref EcsSecurityGroupId
+          Subnets: !Split [",", !Ref PrivateSubnetIds]
+      LoadBalancers:
+        - ContainerName: app
+          ContainerPort: !Ref ContainerPort
+          TargetGroupArn: !Ref TargetGroupArn
+      DeploymentConfiguration:
+        MinimumHealthyPercent: 50
+        MaximumPercent: 200
+      EnableECSManagedTags: true
+      PropagateTags: SERVICE
+      Tags:
+        - Key: Name
+          Value: !Sub "hq-${Workstream}-${AppName}-${Environment}-ecs-svc"
+        - Key: Environment
+          Value: !Ref Environment
+        - Key: Workstream
+          Value: !Ref Workstream
+        - Key: AppName
+          Value: !Ref AppName
+        - Key: CostCenter
+          Value: !Ref CostCenter
+        - Key: Owner
+          Value: !Ref Owner
+
+# ============================================================================
+# OUTPUTS
+# ============================================================================
+Outputs:
+  ClusterName:
+    Description: "ECS Cluster Name"
+    Value: !Ref EcsCluster
+
+  ClusterArn:
+    Description: "ECS Cluster ARN"
+    Value: !GetAtt EcsCluster.Arn
+
+  ServiceName:
+    Description: "ECS Service Name"
+    Value: !GetAtt EcsService.Name
+
+  ServiceArn:
+    Description: "ECS Service ARN"
+    Value: !Ref EcsService
+
+  TaskDefinitionArn:
+    Description: "Task Definition ARN"
+    Value: !Ref TaskDefinition
+
+  TaskExecutionRoleArn:
+    Description: "Task Execution Role ARN"
+    Value: !GetAtt TaskExecutionRole.Arn
+
+  TaskRoleArn:
+    Description: "Task Role ARN"
+    Value: !GetAtt TaskRole.Arn
+
+  LogGroupName:
+    Description: "ECS Log Group Name"
+    Value: !Ref EcsLogGroup

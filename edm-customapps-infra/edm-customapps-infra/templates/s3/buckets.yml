@@ -1,0 +1,163 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: |
+  S3 Stack - Artifact and Logging Buckets
+  Naming Convention: hq-<Workstream>-<AppName>-<Env>-s3-<Purpose>
+
+# ============================================================================
+# PARAMETERS
+# ============================================================================
+Parameters:
+  Workstream:
+    Type: String
+    Description: "Workstream identifier"
+
+  AppName:
+    Type: String
+    Description: "Application name"
+
+  Environment:
+    Type: String
+    AllowedValues: [dev, qa, uat, prod]
+    Description: "Environment name"
+
+  CostCenter:
+    Type: String
+    Description: "Cost center for billing"
+
+  Owner:
+    Type: String
+    Description: "Team owner"
+
+# ============================================================================
+# CONDITIONS
+# ============================================================================
+Conditions:
+  IsProd: !Equals [!Ref Environment, "prod"]
+
+# ============================================================================
+# RESOURCES
+# ============================================================================
+Resources:
+  # --------------------------------------------------------------------------
+  # ARTIFACTS BUCKET
+  # --------------------------------------------------------------------------
+  ArtifactsBucket:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: !If [IsProd, Retain, Delete]
+    UpdateReplacePolicy: !If [IsProd, Retain, Delete]
+    Properties:
+      BucketName: !Sub "hq-${Workstream}-${AppName}-${Environment}-s3-artifacts-${AWS::AccountId}"
+      VersioningConfiguration:
+        Status: Enabled
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+            BucketKeyEnabled: true
+      LifecycleConfiguration:
+        Rules:
+          - Id: ExpireOldVersions
+            Status: Enabled
+            NoncurrentVersionExpiration:
+              NoncurrentDays: !If [IsProd, 365, 90]
+          - Id: AbortIncompleteMultipartUpload
+            Status: Enabled
+            AbortIncompleteMultipartUpload:
+              DaysAfterInitiation: 7
+      Tags:
+        - Key: Name
+          Value: !Sub "hq-${Workstream}-${AppName}-${Environment}-s3-artifacts"
+        - Key: Environment
+          Value: !Ref Environment
+        - Key: Workstream
+          Value: !Ref Workstream
+        - Key: AppName
+          Value: !Ref AppName
+        - Key: CostCenter
+          Value: !Ref CostCenter
+        - Key: Owner
+          Value: !Ref Owner
+
+  ArtifactsBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref ArtifactsBucket
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: EnforceSSLOnly
+            Effect: Deny
+            Principal: "*"
+            Action: s3:*
+            Resource:
+              - !GetAtt ArtifactsBucket.Arn
+              - !Sub "${ArtifactsBucket.Arn}/*"
+            Condition:
+              Bool:
+                aws:SecureTransport: false
+
+  # --------------------------------------------------------------------------
+  # LOGGING BUCKET
+  # --------------------------------------------------------------------------
+  LoggingBucket:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: !If [IsProd, Retain, Delete]
+    UpdateReplacePolicy: !If [IsProd, Retain, Delete]
+    Properties:
+      BucketName: !Sub "hq-${Workstream}-${AppName}-${Environment}-s3-logs-${AWS::AccountId}"
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+            BucketKeyEnabled: true
+      OwnershipControls:
+        Rules:
+          - ObjectOwnership: BucketOwnerPreferred
+      LifecycleConfiguration:
+        Rules:
+          - Id: ExpireLogs
+            Status: Enabled
+            ExpirationInDays: !If [IsProd, 90, 30]
+      Tags:
+        - Key: Name
+          Value: !Sub "hq-${Workstream}-${AppName}-${Environment}-s3-logs"
+        - Key: Environment
+          Value: !Ref Environment
+        - Key: Workstream
+          Value: !Ref Workstream
+        - Key: AppName
+          Value: !Ref AppName
+        - Key: CostCenter
+          Value: !Ref CostCenter
+        - Key: Owner
+          Value: !Ref Owner
+
+# ============================================================================
+# OUTPUTS
+# ============================================================================
+Outputs:
+  ArtifactsBucketName:
+    Description: "Artifacts Bucket Name"
+    Value: !Ref ArtifactsBucket
+
+  ArtifactsBucketArn:
+    Description: "Artifacts Bucket ARN"
+    Value: !GetAtt ArtifactsBucket.Arn
+
+  LoggingBucketName:
+    Description: "Logging Bucket Name"
+    Value: !Ref LoggingBucket
+
+  LoggingBucketArn:
+    Description: "Logging Bucket ARN"
+    Value: !GetAtt LoggingBucket.Arn

@@ -1,0 +1,116 @@
+version: 0.2
+
+# ============================================================================
+# BuildSpec for EDMCustomApps CloudFormation Packaging
+# Project: EDMCustomApps
+# Purpose: Validate, lint, and package nested CFN templates
+# ============================================================================
+
+env:
+  variables:
+    WORKSTREAM: "edm"
+    APP_NAME: "customapps"
+  parameter-store:
+    DOCKERHUB_USER: "/av-edm/cicd/dockerhub-user"
+    DOCKERHUB_TOKEN: "/av-edm/cicd/dockerhub-token"
+    ARTIFACTORY_USER: "/av-edm/cicd/streamlit-docker-artifactory-user"
+    ARTIFACTORY_KEY: "/av-edm/cicd/streamlit-docker-artifactory-api-key"
+    ARTIFACTORY_URL: "/av-edm/cicd/streamlit-docker-artifactory-url"
+
+phases:
+  install:
+    runtime-versions:
+      python: 3.12
+    commands:
+      - echo "Installing validation tools..."
+      - pip install cfn-lint --quiet
+      - echo "Tools installed successfully"
+
+  pre_build:
+    commands:
+      - echo "========================================"
+      - echo "Pre-build Checks - EDMCustomApps"
+      - echo "========================================"
+      - echo "AWS_REGION=$AWS_REGION"
+      - echo "CFN_PACKAGE_BUCKET=$CFN_PACKAGE_BUCKET"
+      - echo ""
+      - echo "Verifying AWS credentials..."
+      - aws sts get-caller-identity
+      - echo ""
+      - echo "Verifying S3 bucket access..."
+      - aws s3api head-bucket --bucket "$CFN_PACKAGE_BUCKET"
+      - echo ""
+      - echo "DockerHub login..."
+      - echo "$DOCKERHUB_TOKEN" | docker login -u "$DOCKERHUB_USER" --password-stdin || true
+      - echo ""
+      - echo "Artifactory login..."
+      - echo "$ARTIFACTORY_KEY" | docker login "$ARTIFACTORY_URL" -u "$ARTIFACTORY_USER" --password-stdin || true
+      - echo ""
+      - echo "Repository contents:"
+      - ls -la
+      - echo ""
+      - echo "Templates directory:"
+      - ls -la templates/
+
+  build:
+    commands:
+      - echo "========================================"
+      - echo "Validating CloudFormation Templates"
+      - echo "========================================"
+      
+      # Lint all templates
+      - echo "Running cfn-lint on all templates..."
+      - |
+        LINT_ERRORS=0
+        for template in templates/*.yml templates/**/*.yml; do
+          if [ -f "$template" ]; then
+            echo "Linting: $template"
+            cfn-lint "$template" --ignore-checks W3002 W3010 || LINT_ERRORS=$((LINT_ERRORS + 1))
+          fi
+        done
+        if [ $LINT_ERRORS -gt 0 ]; then
+          echo "WARNING: $LINT_ERRORS template(s) have lint warnings"
+        fi
+      
+      - echo ""
+      - echo "========================================"
+      - echo "Packaging Nested Templates"
+      - echo "========================================"
+      
+      # Upload Lambda code to S3
+      - echo "Uploading Lambda code to S3..."
+      - aws s3 cp lambda_src/hello.zip s3://$CFN_PACKAGE_BUCKET/lambda/hello.zip
+      
+      # Package the root template (uploads nested templates to S3)
+      - echo "Packaging CloudFormation template..."
+      - |
+        aws cloudformation package \
+          --template-file templates/root.yml \
+          --s3-bucket "$CFN_PACKAGE_BUCKET" \
+          --s3-prefix cfn-templates \
+          --output-template-file packaged-root.yml
+      
+      - echo ""
+      - echo "========================================"
+      - echo "Verifying Packaged Template"
+      - echo "========================================"
+      - ls -la packaged-root.yml
+      - echo "First 50 lines of packaged template:"
+      - head -50 packaged-root.yml
+
+  post_build:
+    commands:
+      - echo ""
+      - echo "========================================"
+      - echo "Build Summary - EDMCustomApps"
+      - echo "========================================"
+      - echo "Packaged template: packaged-root.yml"
+      - echo "Parameter files: params/*.json"
+      - echo "Build completed at $(date)"
+
+artifacts:
+  files:
+    - packaged-root.yml
+    - params/*.json
+  discard-paths: no
+  name: BuildArtifact
